@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLA availability — the number the contract actually pays on</title>
+<style>
+  :root {
+    --bg:#0E1319; --panel:#161D25; --line:#242E38; --text:#E5EAEF; --muted:#79838F;
+    --pass:#43B36B; --breach:#C8503E; --planned:#4B90C4; --external:#C79A5F; --target:#D6A23A;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+    --display: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:var(--display); line-height:1.5; padding:clamp(16px,3vw,40px); }
+  .wrap { max-width:1080px; margin:0 auto; background:var(--panel); border:1px solid var(--line); border-radius:5px; overflow:hidden; }
+  header { padding:clamp(20px,3vw,34px); border-bottom:1px solid var(--line); }
+  .eyebrow { font-family:var(--mono); font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:var(--target); margin-bottom:12px; }
+  h1 { font-size:clamp(23px,3.6vw,38px); font-weight:800; letter-spacing:-.02em; line-height:1.1; max-width:22ch; }
+  h1 em { font-style:normal; color:var(--breach); }
+  .standfirst { margin-top:14px; max-width:64ch; color:var(--muted); font-size:15px; }
+  .body { padding:20px clamp(20px,3vw,34px); }
+
+  .summary { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:20px; }
+  @media (max-width:640px){ .summary { grid-template-columns:1fr; } }
+  .card { border:1px solid var(--line); border-radius:4px; padding:13px 15px; }
+  .card .k { font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+  .card .v { font-family:var(--mono); font-size:26px; font-weight:700; margin-top:3px; }
+  .card .v.pass { color:var(--pass); } .card .v.breach { color:var(--breach); }
+  .card .sub { font-family:var(--mono); font-size:11px; color:var(--muted); margin-top:2px; }
+
+  .toggles { display:flex; gap:18px; flex-wrap:wrap; margin-bottom:18px; }
+  .toggle { display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; cursor:pointer; }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  .gantry { border:1px solid var(--line); border-radius:4px; padding:11px 12px; }
+  .gantry.breach { border-color:var(--breach); background:rgba(200,80,62,.06); }
+  .gantry .id { font-family:var(--mono); font-size:12px; font-weight:700; display:flex; justify-content:space-between; }
+  .gantry .avail { font-family:var(--mono); font-size:20px; font-weight:700; margin:4px 0; }
+  .gantry.pass .avail { color:var(--pass); } .gantry.breach .avail { color:var(--breach); }
+  .gantry .bar { height:4px; background:var(--line); border-radius:2px; overflow:hidden; margin-top:6px; position:relative; }
+  .gantry .bar i { display:block; height:100%; }
+  .gantry.pass .bar i { background:var(--pass); } .gantry.breach .bar i { background:var(--breach); }
+  .gantry .bar .tgt { position:absolute; top:-2px; width:2px; height:8px; background:var(--target); }
+  .gantry .naive { font-family:var(--mono); font-size:10px; color:var(--muted); margin-top:6px; }
+
+  footer { border-top:1px solid var(--line); padding:14px clamp(20px,3vw,34px); font-family:var(--mono); font-size:11px; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+  footer a { color:var(--planned); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <div class="eyebrow">Tolling operations · SLA availability</div>
+    <h1>Count the planned maintenance as downtime and you <em>pay penalties you don't owe</em>.</h1>
+    <p class="standfirst">
+      Availability is a contractual claim with real money on it — but raw uptime is
+      the wrong number. Planned windows and third-party outages are carved out.
+      Toggle the exclusions and watch the compliance number, and which gantries
+      breach, move with the contract's definition.
+    </p>
+  </header>
+
+  <div class="body">
+    <div class="summary">
+      <div class="card"><div class="k">Contractual availability</div><div class="v" id="s-avail">—</div><div class="sub" id="s-naive"></div></div>
+      <div class="card"><div class="k">Target</div><div class="v" style="color:var(--target)">99.5%</div><div class="sub">~3.6 h/month budget</div></div>
+      <div class="card"><div class="k">Gantries in breach</div><div class="v" id="s-breach">—</div><div class="sub" id="s-breach-list"></div></div>
+    </div>
+
+    <div class="toggles">
+      <label class="toggle"><input type="checkbox" id="ex-planned" checked> Exclude planned maintenance</label>
+      <label class="toggle"><input type="checkbox" id="ex-external" checked> Exclude external outages</label>
+    </div>
+
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <footer>
+    <span>per-gantry vs target · exclusions explicit · breaches surfaced</span>
+    <span><a href="https://github.com/SINGHL25/gantry-sla-monitor">gantry-sla-monitor</a></span>
+  </footer>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const TARGET=0.995, MONTH_H=720;   // hours in a 30-day month
+  let exPlanned=true, exExternal=true;
+
+  // A realistic month: mostly healthy, a couple of gantries with issues, and
+  // one that only breaches if you (wrongly) count its maintenance window.
+  const GANTRIES = [
+    {id:"G-01", fault:0.5, planned:6, external:0},
+    {id:"G-02", fault:0,   planned:4, external:0},
+    {id:"G-03", fault:2.0, planned:3, external:0},
+    {id:"G-04", fault:0,   planned:0, external:0},
+    {id:"G-05", fault:5.5, planned:2, external:0},   // breaches on fault alone
+    {id:"G-06", fault:0,   planned:8, external:0},   // breaches ONLY if planned counted
+    {id:"G-07", fault:1.0, planned:0, external:12},  // breaches only if external counted
+    {id:"G-08", fault:0.2, planned:5, external:0},
+    {id:"G-09", fault:0,   planned:0, external:0},
+    {id:"G-10", fault:3.8, planned:1, external:0},
+    {id:"G-11", fault:0,   planned:6, external:2},
+    {id:"G-12", fault:0.8, planned:0, external:0},
+  ];
+
+  function compute(g) {
+    let chargeable = g.fault;
+    if (!exPlanned) chargeable += g.planned;
+    if (!exExternal) chargeable += g.external;
+    const naiveDown = g.fault + g.planned + g.external;
+    return {
+      avail: 1 - chargeable/MONTH_H,
+      naive: 1 - naiveDown/MONTH_H,
+      chargeableH: chargeable,
+    };
+  }
+
+  function render() {
+    const grid=document.getElementById("grid");
+    grid.innerHTML="";
+    let breaches=[], sum=0;
+    for (const g of GANTRIES) {
+      const c = compute(g);
+      sum += c.avail;
+      const pass = c.avail >= TARGET;
+      if (!pass) breaches.push(g.id);
+      const el=document.createElement("div");
+      el.className="gantry "+(pass?"pass":"breach");
+      const pct=(c.avail*100).toFixed(2);
+      const barW=Math.max(0,Math.min(100,(c.avail-0.98)/(1-0.98)*100));
+      const tgtLeft=Math.max(0,Math.min(100,(TARGET-0.98)/(1-0.98)*100));
+      el.innerHTML =
+        `<div class="id">${g.id}<span>${pass?"✓":"✕"}</span></div>`+
+        `<div class="avail">${pct}%</div>`+
+        `<div class="bar"><i style="width:${barW}%"></i><span class="tgt" style="left:${tgtLeft}%"></span></div>`+
+        `<div class="naive">chargeable ${c.chargeableH.toFixed(1)}h`+
+        (c.naive<c.avail-0.0001?` · naive ${(c.naive*100).toFixed(2)}%`:``)+`</div>`;
+      grid.appendChild(el);
+    }
+    const avg=sum/GANTRIES.length;
+    const sa=document.getElementById("s-avail");
+    sa.textContent=(avg*100).toFixed(2)+"%";
+    sa.className="v "+(breaches.length?"breach":"pass");
+    document.getElementById("s-naive").textContent = "scheme average";
+    const sb=document.getElementById("s-breach");
+    sb.textContent=breaches.length;
+    sb.className="v "+(breaches.length?"breach":"pass");
+    document.getElementById("s-breach-list").textContent = breaches.length?breaches.join(", "):"none — all meet target";
+  }
+
+  document.getElementById("ex-planned").onchange=e=>{exPlanned=e.target.checked;render();};
+  document.getElementById("ex-external").onchange=e=>{exExternal=e.target.checked;render();};
+  render();
+})();
+</script>
+</body>
+</html>

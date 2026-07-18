@@ -1,0 +1,20 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+
+# Never publish: contains customer/employer document titles
+docs_manifest.json
+progress.json
+
+# Never publish
+docs_manifest.json
+progress.json
+
+# Never publish
+docs_manifest.json
+progress.json
